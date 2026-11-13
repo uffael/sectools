@@ -1,0 +1,3 @@
+# Dependências do sectools
+requests>=2.25      # obrigatório: web_scanner.py
+psutil>=5.8         # recomendado: rat_hunt.py (sem ele, coleta parcial via ss/proc)

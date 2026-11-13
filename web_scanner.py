@@ -24,8 +24,12 @@ Exemplo:
 
 import argparse
 import json
+import re
+import socket
+import ssl
 import sys
 import time
+from datetime import datetime, timezone
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
@@ -164,6 +168,73 @@ class Scanner:
             if flags:
                 self.add("MEDIO", f"Cookie '{cookie.name}' fraco", ", ".join(flags))
 
+    def check_tls(self):
+        """Valida certificado e versão de protocolo TLS (só para alvos HTTPS)."""
+        if not self.base.startswith("https://"):
+            self.add("ALTO", "Alvo não usa HTTPS", "Tráfego trafega em claro.")
+            return
+        parsed = urlparse(self.base)
+        host = parsed.hostname
+        port = parsed.port or 443
+        ctx = ssl.create_default_context()
+        try:
+            with socket.create_connection((host, port), timeout=TIMEOUT) as sock:
+                with ctx.wrap_socket(sock, server_hostname=host) as ssock:
+                    cert = ssock.getpeercert()
+                    proto = ssock.version()
+        except ssl.SSLCertVerificationError as e:
+            self.add("ALTO", "Certificado TLS inválido/não confiável", str(e))
+            return
+        except (ssl.SSLError, OSError) as e:
+            self.add("INFO", "Não foi possível checar TLS", str(e))
+            return
+
+        if proto in ("TLSv1", "TLSv1.1", "SSLv3", "SSLv2"):
+            self.add("ALTO", f"Protocolo TLS obsoleto aceito: {proto}")
+        else:
+            self.add("OK", f"Protocolo TLS: {proto}")
+
+        not_after = cert.get("notAfter")
+        if not_after:
+            try:
+                exp = datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z").replace(
+                    tzinfo=timezone.utc
+                )
+                days = (exp - datetime.now(timezone.utc)).days
+                if days < 0:
+                    self.add("ALTO", "Certificado TLS EXPIRADO", f"venceu há {-days} dia(s)")
+                elif days < 15:
+                    self.add("MEDIO", "Certificado TLS perto de expirar", f"{days} dia(s)")
+                else:
+                    self.add("OK", f"Certificado válido por mais {days} dia(s)")
+            except ValueError:
+                pass
+
+    def check_cms(self, resp):
+        """Fingerprint leve de CMS e aviso de versão exposta (sem requisições extras)."""
+        body = resp.text.lower()
+        m = re.search(
+            r'<meta[^>]+name=["\']generator["\'][^>]+content=["\']([^"\']+)',
+            resp.text,
+            re.I,
+        )
+        if m:
+            gen = m.group(1).strip()
+            if any(ch.isdigit() for ch in gen):
+                self.add("BAIXO", "Meta tag 'generator' expõe versão do CMS", gen)
+            else:
+                self.add("INFO", f"Meta tag 'generator': {gen}")
+
+        signatures = {
+            "WordPress": ("wp-content", "wp-includes", "/wp-json"),
+            "Joomla": ("/media/jui/", "option=com_", "joomla"),
+            "Drupal": ("sites/all/", "drupal.settings", "/core/misc/drupal.js"),
+            "Magento": ("/skin/frontend/", "mage/cookies"),
+        }
+        for cms, markers in signatures.items():
+            if any(mk in body for mk in markers):
+                self.add("INFO", f"CMS provável: {cms} (ajuste hardening específico dele)")
+
     def check_sensitive_paths(self):
         for p in SENSITIVE_PATHS:
             r = self.get(p)
@@ -205,8 +276,10 @@ class Scanner:
             print("[!] Não foi possível acessar o alvo. Abortando.")
             return 1
         self.add("INFO", f"Resposta raiz: HTTP {root.status_code}")
+        self.check_tls()
         self.check_https_redirect()
         self.check_headers_and_cookies(root)
+        self.check_cms(root)
         self.check_forms(root)
         self.check_sensitive_paths()
         self.report()

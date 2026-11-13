@@ -12,30 +12,37 @@ escrito para testar**. Testar/invadir máquina de terceiro sem permissão é cri
 
 ## Dependências
 ```bash
-pip install requests psutil
+pip install -r requirements.txt
 ```
-`requests` é obrigatório para o scanner. `psutil` é opcional mas recomendado
-para o `rat_hunt.py` (sem ele, a coleta fica parcial via `ss`/`/proc`).
+`requests` é obrigatório para o scanner. `psutil` é recomendado para o
+`rat_hunt.py` (sem ele, a coleta fica parcial via `ss`/`/proc`, e o modo
+`--watch` não funciona).
 
 ## 1. web_scanner.py
 ```bash
 python3 web_scanner.py https://seusite.com --i-am-authorized
 python3 web_scanner.py https://seusite.com --i-am-authorized --json relatorio.json
 ```
-Checa: headers de segurança, flags de cookie, redirect HTTP→HTTPS, vazamento de
-versão no banner, arquivos sensíveis expostos (`.env`, `.git/config`...) e forms
-(POST sem CSRF / envio por HTTP). A flag `--i-am-authorized` é obrigatória e o
-escopo fica travado no host informado (não segue para outros domínios).
+Checa: **TLS/certificado** (protocolo obsoleto, cert expirado/inválido/perto de
+vencer), **CMS** (WordPress/Joomla/Drupal/Magento + versão exposta no meta
+generator), headers de segurança, flags de cookie, redirect HTTP→HTTPS,
+vazamento de versão no banner, arquivos sensíveis expostos (`.env`,
+`.git/config`...) e forms (POST sem CSRF / envio por HTTP). A flag
+`--i-am-authorized` é obrigatória e o escopo fica travado no host informado
+(não segue para outros domínios).
 
 ## 2. rat_hunt.py
 ```bash
-sudo python3 rat_hunt.py          # root = visão completa
+sudo python3 rat_hunt.py                    # root = visão completa
 python3 rat_hunt.py --json triagem.json
+python3 rat_hunt.py --watch 60 --interval 5 # observa beacons por 60s
 ```
 Lista conexões e o processo dono, processos rodando de `/tmp`,`/dev/shm` ou com
 cmdline de reverse shell, portas em LISTEN e locais de persistência (cron,
-systemd, autostart, rc.local, perfis de shell). **Gera pistas, não veredito** —
-cada item `[SUSPEITO]` precisa de análise humana.
+systemd, autostart, rc.local, perfis de shell). Com `--watch N` amostra as
+conexões de saída por N segundos e sinaliza endpoints externos **recorrentes**
+(padrão de beacon C2). **Gera pistas, não veredito** — cada item `[SUSPEITO]`
+precisa de análise humana.
 
 ## 3. honeypot.py
 ```bash
